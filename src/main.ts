@@ -1,21 +1,69 @@
-// Camera Target Lock: writes Link's hearts to the log whenever they change. A start to change into your own mod: the game
-// compiles this TypeScript itself as it loads it (no build), and reloads it when you save a file.
-
+import { has } from "longshot";
+import camera from "longshot/camera";
 import { update } from "longshot/game";
-import player from "longshot/player";
 import log from "longshot/log";
+import player from "longshot/player";
+import settings, { changed } from "longshot/settings";
+import { computeDesiredAttentionYaw } from "./camera_direction.ts";
 
-let last: number | null = null;
+let activeOverride = false;
+let warnedMissingFeature = false;
 
-// `update` fires once per game frame, where the game's state is read consistently.
-update.on(() => {
-  const p = player.state();
-  if (!p) {                // no Link: the title screen, loading
-    last = null;
+function featuresSupported(): boolean {
+  return has("player.setAttentionDirection") && has("player.clearAttentionDirection");
+}
+
+function clearIfActive(): void {
+  if (!activeOverride) {
     return;
   }
-  if (p.life !== last) {
-    log.info(`hearts: ${p.life / 4} / ${p.maxLife / 4}`);   // life is in quarter hearts
-    last = p.life;
+  if (featuresSupported()) {
+    player.clearAttentionDirection();
+  }
+  activeOverride = false;
+}
+
+function syncAttentionDirection(): void {
+  if (!featuresSupported()) {
+    if (!warnedMissingFeature) {
+      warnedMissingFeature = true;
+      log.warn("player.setAttentionDirection is not available in this Longshot build; Camera Target Lock is inactive.");
+    }
+    return;
+  }
+
+  const enabled = Boolean(settings.get("enabled"));
+  if (!enabled) {
+    clearIfActive();
+    return;
+  }
+
+  const p = player.state();
+  const locked = p !== null ? player.target() !== null : false;
+  const keepDuringLockOn = Boolean(settings.get("keepDuringLockOn"));
+  const cam = p !== null ? camera.state() : null;
+
+  const yaw = computeDesiredAttentionYaw({
+    enabled,
+    hasPlayer: p !== null,
+    isLockedOn: locked,
+    keepDuringLockOn,
+    camera: cam,
+  });
+
+  if (yaw === null) {
+    clearIfActive();
+    return;
+  }
+
+  player.setAttentionDirection(yaw);
+  activeOverride = true;
+}
+
+changed.on(() => {
+  if (!Boolean(settings.get("enabled"))) {
+    clearIfActive();
   }
 });
+
+update.on(syncAttentionDirection);

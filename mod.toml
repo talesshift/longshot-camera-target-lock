@@ -2,12 +2,27 @@
 id = "talesshift/camera_target_lock"
 name = "Camera Target Lock"
 version = "0.1.0"
+description = "Uses the gameplay camera's horizontal direction for Link's Z-targeting and Navi pre-targeting instead of Link's body facing."
 license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.ts"
-permissions = ["state.read"]
-requires = ["player.state.life", "player.state.maxLife"]
+multiplayer = "all"
+permissions = ["state.read", "actors.read", "state.write"]
+
+[[settings]]
+id = "enabled"
+type = "toggle"
+label = "Camera-direction targeting"
+help = "Directs Navi pre-targeting and Z-targeting candidates in the direction the camera is looking rather than where Link's body is facing."
+default = true
+
+[[settings]]
+id = "keepDuringLockOn"
+type = "toggle"
+label = "Keep updating while locked on"
+help = "When off, returns targeting direction to default once locked on so Z-target stays stable. Turn on to steer candidates with the camera during lock-on."
+default = false
 
 [game]
 builds = ["*"]

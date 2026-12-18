@@ -1,28 +1,350 @@
 #:schema https://longshot.magicbean.dev/schemas/mod.schema.json
 id = "talesshift/camera_target_lock"
 name = "Camera Target Lock"
-version = "0.1.0"
-description = "Uses the gameplay camera's horizontal direction for Link's Z-targeting and Navi pre-targeting instead of Link's body facing."
+version = "0.4.0"
+description = "Mira por direcao da camera, gradiente multiplicativo (radial x linha central x cone), troca de alvo Dark Souls / Elden Ring na tela inteira, lock fixo (R3/tecla) e camera adaptativa BotW."
 license = "GPL-3.0-or-later"
+author = "talesshift"
+sourceCode = "https://github.com/talesshift/longshot-camera-target-lock"
+longDescription = "README.md"
 api = "0.1"
 runtime = "js"
 entry = "src/main.ts"
 multiplayer = "all"
-permissions = ["state.read", "actors.read", "state.write"]
+requires = [
+  "player.setAttentionDirection",
+  "player.setAttentionScoring",
+  "player.attentionCandidates",
+  "camera.nudge",
+  "camera.lookDelta",
+  "camera.suppressAutoCenter",
+  "camera.suppressLockOnLook",
+]
+permissions = [
+  "state.read",
+  "actors.read",
+  "state.write",
+  "camera.write",
+  "input.read",
+  "input.write",
+  "gfx.world",
+  "ui.window",
+  "ui.settings",
+]
 
+# ---- Mira & Cone ----
 [[settings]]
 id = "enabled"
 type = "toggle"
-label = "Camera-direction targeting"
-help = "Directs Navi pre-targeting and Z-targeting candidates in the direction the camera is looking rather than where Link's body is facing."
+label = "Mira pela direcao da camera"
+help = "Direciona a Navi e o Z-Target para onde a camera aponta em vez da frente do corpo do Link."
 default = true
 
 [[settings]]
 id = "keepDuringLockOn"
 type = "toggle"
-label = "Keep updating while locked on"
-help = "When off, returns targeting direction to default once locked on so Z-target stays stable. Turn on to steer candidates with the camera during lock-on."
+label = "Atualizar direcao durante lock-on"
+help = "Quando desligado, mantem a direcao padrao enquanto travado em um alvo (exceto durante trocas manuais)."
 default = false
+
+[[settings]]
+id = "lineWeight"
+type = "slider"
+label = "Peso da linha central (corredor)"
+help = "Gradiente perpendicular a linha de mira a frente da camera (cria o corredor vertical de prioridade da imagem de referencia)."
+min = 0
+max = 2.0
+step = 0.05
+default = 0.40
+
+[[settings]]
+id = "distanceWeight"
+type = "slider"
+label = "Peso radial (proximidade)"
+help = "Importancia do gradiente radial ao redor do Link multiplicado pelo corredor central."
+min = 0
+max = 4
+step = 0.05
+default = 0.70
+
+[[settings]]
+id = "angleWeight"
+type = "slider"
+label = "Peso angular (mistura de cone)"
+help = "Mistura opcional de cone angular alem da linha central + radial (0 = formato puro da imagem de referencia)."
+min = 0
+max = 16
+step = 0.25
+default = 0.25
+
+[[settings]]
+id = "maxAngle"
+type = "slider"
+label = "Abertura do cone (lock inicial)"
+help = "Meio-angulo do cone usado para o lock-on inicial. Ao trocar de alvo durante o lock-on, qualquer alvo visivel na tela pode ser selecionado."
+min = 10
+max = 180
+step = 5
+default = 60
+unit = "°"
+
+[[settings]]
+id = "rangeScale"
+type = "slider"
+label = "Multiplicador de alcance"
+help = "Escala o raio de deteccao nativo dos alvos para conseguir travar em inimigos mais distantes (chefes com raio nativo maior nunca encolhem)."
+min = 0.5
+max = 4.0
+step = 0.1
+default = 1.8
+unit = "x"
+
+[[settings]]
+id = "maxDistance"
+type = "slider"
+label = "Alcance maximo de lock-on"
+help = "Distancia maxima em metros considerada no lock inicial, no heatmap isometrico e nos marcadores (chefes como Bongo Bongo 40m e Twinrova 36m preservam o raio nativo)."
+min = 8
+max = 45
+step = 1
+default = 22
+unit = " m"
+
+[[settings]]
+id = "priorityMode"
+type = "choice"
+label = "Prioridade entre tipos de alvo"
+help = "Como misturar o gradiente Multiply com as faixas nativas [min, max] e histerese (s15) do jogo entre inimigos, NPCs, placas e espantalhos."
+options = [
+  "Equilibrado — Jogo + Mira (Recomendado)",
+  "Respeitar prioridades do jogo (Nativo)",
+  "Mira dominante + anti-tremor",
+  "Gradiente puro (100% igual ao Heatmap)",
+]
+default = 0
+
+[[settings]]
+id = "receiverOwnedMode"
+type = "choice"
+label = "Zonas proprias de atores (placas, lojas, chefes)"
+help = "Como lidar com cones proprios do ator (exp=False: Ganon 145°, lojistas 45°, placas e lapides apenas de frente)."
+options = [
+  "Respeitar zonas do jogo (Recomendado)",
+  "Ampliar alcance sem alterar cone",
+  "Aplicar alcance e cone a tudo (Avancado)",
+]
+default = 0
+
+# ---- Dark Souls / Elden Ring Lock ----
+[[settings]]
+id = "darkSoulsEnabled"
+type = "toggle"
+label = "Modo Dark Souls (troca de alvo)"
+help = "Habilita a troca dinamica para qualquer alvo visivel na tela durante o lock-on sem soltar o ZL."
+default = true
+
+[[settings]]
+id = "lockCameraDuringLockOn"
+type = "toggle"
+label = "Travar camera no alvo durante lock-on"
+help = "Quando ligado (estilo Dark Souls / Elden Ring), trava a orbita livre pelo mouse/analogico para trocar alvos com o toque. Desligue para mover a camera livremente mesmo travado."
+default = true
+
+[[settings]]
+id = "stickyToggleEnabled"
+type = "toggle"
+label = "Lock-On fixo (R3 / atalho)"
+help = "Permite clicar R3 (ou a tecla abaixo) para travar/destravar o alvo com 1 clique, convivendo com o ZL classico de segurar."
+default = true
+
+[[settings]]
+id = "stickyLockKey"
+type = "keybind"
+label = "Botao de Lock-On fixo"
+help = "Clique para travar ou destravar no alvo sem precisar segurar o gatilho ZL."
+default = { key = "Q", pad = "rs" }
+
+[[settings]]
+id = "switchMode"
+type = "choice"
+label = "Forma de trocar alvo"
+help = "Elden Ring: toque no analogico direito ou mouse. Toque no analogico: apenas analogico direito. Posicao da camera: gira a camera para outro alvo. Setinha: D-Pad esquerda/direita durante lock-on."
+options = [
+  "Elden Ring (Analogico + Mouse)",
+  "Toque no Analogico (Dark Souls)",
+  "Posicao da Camera",
+  "Setinha (D-Pad)",
+]
+default = 0
+
+[[settings]]
+id = "autoSwitchOnDeath"
+type = "toggle"
+label = "Auto-trocar quando o alvo morrer"
+help = "No lock fixo (estilo Elden Ring), pula automaticamente para o proximo alvo visivel quando o atual e derrotado."
+default = true
+
+[[settings]]
+id = "flickThreshold"
+type = "slider"
+label = "Sensibilidade do toque (analogico)"
+help = "Limite horizontal do analogico direito para disparar uma troca de alvo."
+min = 0.25
+max = 0.95
+step = 0.05
+default = 0.55
+
+[[settings]]
+id = "mouseFlickThreshold"
+type = "slider"
+label = "Sensibilidade do toque (mouse)"
+help = "Deslocamento horizontal do mouse (contagens) no modo Elden Ring para trocar para o alvo vizinho."
+min = 10
+max = 200
+step = 5
+default = 45
+
+[[settings]]
+id = "switchCooldownMs"
+type = "slider"
+label = "Intervalo entre trocas"
+help = "Tempo minimo em milissegundos entre duas trocas consecutivas de alvo."
+min = 120
+max = 700
+step = 20
+default = 260
+unit = " ms"
+
+# ---- Camera Adaptativa (BotW / Action RPG) ----
+[[settings]]
+id = "followCameraEnabled"
+type = "toggle"
+label = "Camera adaptativa ao movimento"
+help = "Gira a camera suavemente atras da direcao em que o Link caminha, inspirada em Breath of the Wild, Elden Ring e Mario Odyssey."
+default = true
+
+[[settings]]
+id = "followPreset"
+type = "choice"
+label = "Estilo da camera adaptativa"
+help = "Presets baseados em jogos modernos (BotW = equilibrado, Elden Ring = suave, Mario Odyssey = rapido) ou Personalizado nos sliders."
+options = [
+  "Breath of the Wild",
+  "Elden Ring",
+  "Mario Odyssey",
+  "Personalizado",
+]
+default = 0
+
+[[settings]]
+id = "followSpeed"
+type = "slider"
+label = "Velocidade de acompanhamento"
+help = "Velocidade maxima (graus por segundo) com que a camera se alinha ao correr lateralmente."
+min = 0
+max = 180
+step = 5
+default = 75
+unit = "°/s"
+
+[[settings]]
+id = "followAntiWhipAngle"
+type = "slider"
+label = "Zona morta anti-chicote"
+help = "Impede a camera de girar bruscamente 180° quando o Link corre direto na direcao da tela."
+min = 0
+max = 90
+step = 5
+default = 35
+unit = "°"
+
+[[settings]]
+id = "followManualYieldSec"
+type = "slider"
+label = "Pausa apos controle manual"
+help = "Tempo que a camera aguarda apos voce mexer no analogico direito ou mouse antes de voltar a acompanhar."
+min = 0.2
+max = 3.0
+step = 0.1
+default = 1.2
+unit = " s"
+
+[[settings]]
+id = "followMinSpeed"
+type = "slider"
+label = "Velocidade minima para girar"
+help = "Nao acompanha quando o Link esta parado ou andando muito devagar abaixo desta velocidade."
+min = 0.2
+max = 4.0
+step = 0.1
+default = 0.8
+unit = " m/s"
+
+[[settings]]
+id = "followPitchReturn"
+type = "slider"
+label = "Retorno vertical suave"
+help = "Forca (0 = desligado) com que a inclinacao vertical volta aos poucos ao angulo confortavel ao correr."
+min = 0
+max = 1
+step = 0.1
+default = 0
+
+# ---- Painel & Heatmap ----
+[[settings]]
+id = "panelKey"
+type = "keybind"
+label = "Abrir painel de calibracao e heatmap"
+help = "Abre ou fecha a janela flutuante com sliders em tempo real, radar 2D e heatmap 3D na tela."
+default = { key = "F7" }
+
+[[settings]]
+id = "showOverlay"
+type = "toggle"
+label = "Mostrar heatmap isometrico 3D"
+help = "Desenha as curvas 360 de igual prioridade (radial x linha central), o cone inicial 3D e scores sobre cada alvo."
+default = false
+
+[[settings]]
+id = "coneStyle"
+type = "choice"
+label = "Estilo visual do cone 3D"
+help = "Escolha como desenhar as bordas do cone de mira inicial no mundo 3D."
+options = [
+  "Planos + Linhas",
+  "Somente Linhas",
+  "Somente Planos",
+]
+default = 0
+
+[[settings]]
+id = "autoOverlayWhileTuning"
+type = "toggle"
+label = "Auto-ativar heatmap com painel aberto"
+help = "Exibe o heatmap 3D automaticamente enquanto a janela de configuracao esta aberta."
+default = true
+
+[[settings]]
+id = "overlayRange"
+type = "slider"
+label = "Raio extra de exibicao do overlay"
+help = "Raio visual em metros para o desenho das curvas no chao (0 = usa o alcance maximo de lock-on)."
+min = 0
+max = 35
+step = 1
+default = 0
+unit = " m"
+
+[[settings]]
+id = "overlayRankMode"
+type = "choice"
+label = "Numeracao dos marcadores (#1, #2...)"
+help = "Escolha se os marcadores 3D e o radar exibem a ordem real escolhida pela engine/Navi ou a ordem pura do gradiente Multiply."
+options = [
+  "Ordem real da engine (Navi)",
+  "Ordem pura do gradiente Multiply",
+]
+default = 0
 
 [game]
 builds = ["*"]

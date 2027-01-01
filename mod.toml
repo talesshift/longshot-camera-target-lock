@@ -1,7 +1,7 @@
 #:schema https://longshot.magicbean.dev/schemas/mod.schema.json
 id = "talesshift/camera_target_lock"
 name = "Camera Target Lock"
-version = "0.4.0"
+version = "0.5.0"
 description = "Mira por direcao da camera, gradiente multiplicativo (radial x linha central x cone), troca de alvo Dark Souls / Elden Ring na tela inteira, lock fixo (R3/tecla) e camera adaptativa BotW."
 license = "GPL-3.0-or-later"
 author = "talesshift"
@@ -17,8 +17,6 @@ requires = [
   "player.attentionCandidates",
   "camera.nudge",
   "camera.lookDelta",
-  "camera.suppressAutoCenter",
-  "camera.suppressLockOnLook",
 ]
 permissions = [
   "state.read",
@@ -141,6 +139,13 @@ id = "darkSoulsEnabled"
 type = "toggle"
 label = "Modo Dark Souls (troca de alvo)"
 help = "Habilita a troca dinamica para qualquer alvo visivel na tela durante o lock-on sem soltar o ZL."
+default = true
+
+[[settings]]
+id = "switchOffscreenTargets"
+type = "toggle"
+label = "Trocar para alvos fora da tela (laterais)"
+help = "Permite trocar para inimigos/alvos ao seu lado dentro do alcance mesmo fora do campo de visao da camera (priorizando primeiro quem esta na tela e a frente)."
 default = true
 
 [[settings]]

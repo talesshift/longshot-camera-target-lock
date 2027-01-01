@@ -6,12 +6,13 @@ import {
   type ScoringConfig,
   yawFromTo,
 } from "./scoring.ts";
-import { pickAngularSwitchTarget } from "./target_switch.ts";
+import { evaluateDirectionalCandidates, pickAngularSwitchTarget } from "./target_switch.ts";
 
 export type SwitchMode = "elden_ring" | "stick_flick" | "camera_pos" | "dpad";
 
 export interface DarkSoulsSettings {
   readonly darkSoulsEnabled: boolean;
+  readonly switchOffscreenTargets: boolean;
   readonly lockCameraDuringLockOn: boolean;
   readonly stickyToggleEnabled: boolean;
   readonly switchMode: SwitchMode;
@@ -90,6 +91,7 @@ export function pickDirectionalSwitchTarget(
   blockedKeys?: ReadonlySet<string>,
   confirmedFiles?: ReadonlySet<string>,
   engineAuthoritative?: boolean,
+  allowOffscreen?: boolean,
 ): ActorInfo | null {
   return pickAngularSwitchTarget({
     linkPos,
@@ -101,6 +103,7 @@ export function pickDirectionalSwitchTarget(
     candidates,
     dirSign,
     maxDistance: maxRange,
+    allowOffscreen,
     extraTargetKeys,
     knownLockableTypes,
     confirmedFiles,
@@ -110,10 +113,12 @@ export function pickDirectionalSwitchTarget(
 }
 
 const STICKY_GRACE_FRAMES = 14;
-const PREFER_FRAMES = 3;
-const RELEASE_FRAMES = 2;
-const ACQUIRE_TIMEOUT_FRAMES = 10;
-const UNREACHABLE_BLOCK_MS = 2000;
+const PREFER_FRAMES_IN_LIST = 6;
+const PREFER_FRAMES_OUT_OF_LIST = 2;
+const RELEASE_MIN_NULL_FRAMES = 2;
+const RELEASE_MAX_FRAMES = 6;
+const ACQUIRE_TIMEOUT_FRAMES = 12;
+const UNREACHABLE_BLOCK_MS = 800;
 const STICK_SETTLE_FRAMES = 2;
 const CAMERA_POS_HYSTERESIS = 0.12;
 const CAMERA_POS_CONFIRM_FRAMES = 3;
@@ -125,6 +130,8 @@ interface SwapState {
   fromKey: string | null;
   phase: SwapPhase;
   phaseFrames: number;
+  preferBudget: number;
+  releasedSeenNullFrames: number;
   dirYaw: number;
 }
 
@@ -284,6 +291,8 @@ export class DarkSoulsLockController {
             fromKey: this.lastTargetKey,
             phase: "acquire",
             phaseFrames: 0,
+            preferBudget: PREFER_FRAMES_IN_LIST,
+            releasedSeenNullFrames: RELEASE_MIN_NULL_FRAMES,
             dirYaw,
           };
           if (this.stickyActive) {
@@ -322,25 +331,42 @@ export class DarkSoulsLockController {
           debugEvent = `landed_prefer -> ${actorLabel(currentTarget)}`;
           this.pinnedTarget = currentTarget;
           this.pendingSwap = null;
+          this.unreachableUntilMs.clear();
         } else {
           this.pendingSwap.phaseFrames += 1;
-          if (this.pendingSwap.phaseFrames >= PREFER_FRAMES) {
+          if (this.pendingSwap.phaseFrames >= this.pendingSwap.preferBudget) {
             this.pendingSwap.phase = "release";
             this.pendingSwap.phaseFrames = 0;
+            this.pendingSwap.releasedSeenNullFrames = 0;
             debugEvent = `release_zl -> ${actorLabel(this.pendingSwap.actor)}`;
           }
         }
       } else if (this.pendingSwap.phase === "release") {
-        this.pendingSwap.phaseFrames += 1;
-        if (currentTarget === null || this.pendingSwap.phaseFrames >= RELEASE_FRAMES) {
-          this.pendingSwap.phase = "acquire";
-          this.pendingSwap.phaseFrames = 0;
+        if (currentTarget && currentTarget.key === this.pendingSwap.actor.key) {
+          debugEvent = `landed_acquire -> ${actorLabel(currentTarget)}`;
+          this.pinnedTarget = currentTarget;
+          this.pendingSwap = null;
+          this.unreachableUntilMs.clear();
+        } else {
+          this.pendingSwap.phaseFrames += 1;
+          if (currentTarget === null) {
+            this.pendingSwap.releasedSeenNullFrames += 1;
+          }
+          // Wait until target(+0xb68) is observed null for at least 1 full follow-up frame so OoT3D catches the ZL rising edge.
+          if (
+            this.pendingSwap.releasedSeenNullFrames >= RELEASE_MIN_NULL_FRAMES ||
+            this.pendingSwap.phaseFrames >= RELEASE_MAX_FRAMES
+          ) {
+            this.pendingSwap.phase = "acquire";
+            this.pendingSwap.phaseFrames = 0;
+          }
         }
       } else {
         if (currentTarget && currentTarget.key === this.pendingSwap.actor.key) {
           debugEvent = `landed_acquire -> ${actorLabel(currentTarget)}`;
           this.pinnedTarget = currentTarget;
           this.pendingSwap = null;
+          this.unreachableUntilMs.clear();
         } else {
           this.pendingSwap.phaseFrames += 1;
           if (this.pendingSwap.phaseFrames >= ACQUIRE_TIMEOUT_FRAMES) {
@@ -432,9 +458,35 @@ export class DarkSoulsLockController {
             blockedKeys,
             input.confirmedFiles,
             input.engineAuthoritative,
+            settings.switchOffscreenTargets,
           );
           if (!swapTarget) {
-            debugEvent = `noop dir=${dirSign > 0 ? "R" : "L"} cur=${actorLabel(currentTarget)}`;
+            const evals = evaluateDirectionalCandidates({
+              linkPos,
+              camPos: input.camPos,
+              camTarget: input.camTarget,
+              camFovDeg: input.camFovDeg,
+              camYawDeg,
+              currentTarget,
+              candidates: input.candidates,
+              dirSign,
+              maxDistance: settings.candidateRange,
+              allowOffscreen: settings.switchOffscreenTargets,
+              extraTargetKeys: input.extraTargetKeys,
+              knownLockableTypes: input.knownLockableTypes,
+              confirmedFiles: input.confirmedFiles,
+              engineAuthoritative: input.engineAuthoritative,
+              blockedKeys,
+            });
+            const topRej = evals
+              .filter((e) => !e.eligible && e.rejectReason !== "self")
+              .slice(0, 3)
+              .map(
+                (e) =>
+                  `${actorLabel(e.actor)}:${e.rejectReason}(d=${e.dist3d.toFixed(1)},da=${e.deltaAngleDeg.toFixed(1)},nx=${e.ndcX.toFixed(2)},b=${e.behindPlayer ? 1 : 0})`,
+              )
+              .join(",");
+            debugEvent = `noop dir=${dirSign > 0 ? "R" : "L"} cur=${actorLabel(currentTarget)} rej=[${topRej}]`;
           }
         }
       } else if (settings.switchMode === "dpad") {
@@ -456,9 +508,35 @@ export class DarkSoulsLockController {
             blockedKeys,
             input.confirmedFiles,
             input.engineAuthoritative,
+            settings.switchOffscreenTargets,
           );
           if (!swapTarget) {
-            debugEvent = `noop dir=${dirSign > 0 ? "R" : "L"} cur=${actorLabel(currentTarget)}`;
+            const evals = evaluateDirectionalCandidates({
+              linkPos,
+              camPos: input.camPos,
+              camTarget: input.camTarget,
+              camFovDeg: input.camFovDeg,
+              camYawDeg,
+              currentTarget,
+              candidates: input.candidates,
+              dirSign,
+              maxDistance: settings.candidateRange,
+              allowOffscreen: settings.switchOffscreenTargets,
+              extraTargetKeys: input.extraTargetKeys,
+              knownLockableTypes: input.knownLockableTypes,
+              confirmedFiles: input.confirmedFiles,
+              engineAuthoritative: input.engineAuthoritative,
+              blockedKeys,
+            });
+            const topRej = evals
+              .filter((e) => !e.eligible && e.rejectReason !== "self")
+              .slice(0, 3)
+              .map(
+                (e) =>
+                  `${actorLabel(e.actor)}:${e.rejectReason}(d=${e.dist3d.toFixed(1)},da=${e.deltaAngleDeg.toFixed(1)},nx=${e.ndcX.toFixed(2)},b=${e.behindPlayer ? 1 : 0})`,
+              )
+              .join(",");
+            debugEvent = `noop dir=${dirSign > 0 ? "R" : "L"} cur=${actorLabel(currentTarget)} rej=[${topRej}]`;
           }
         }
       } else if (settings.switchMode === "camera_pos") {
@@ -509,6 +587,7 @@ export class DarkSoulsLockController {
 
       if (swapTarget && swapTarget.position) {
         const dirYaw = clamp(yawFromTo(linkPos, swapTarget.position), -180, 180);
+        const inEngineList = Boolean(input.extraTargetKeys && input.extraTargetKeys.has(swapTarget.key));
         this.lastSwitchMs = input.nowMs;
         this.pinnedTarget = swapTarget;
         this.pendingSwap = {
@@ -516,9 +595,11 @@ export class DarkSoulsLockController {
           fromKey: currentTarget.key,
           phase: "prefer",
           phaseFrames: 0,
+          preferBudget: inEngineList ? PREFER_FRAMES_IN_LIST : PREFER_FRAMES_OUT_OF_LIST,
+          releasedSeenNullFrames: 0,
           dirYaw,
         };
-        debugEvent = `start ${actorLabel(currentTarget)} -> ${actorLabel(swapTarget)}`;
+        debugEvent = `start ${actorLabel(currentTarget)} -> ${actorLabel(swapTarget)} (inList=${inEngineList})`;
         if (this.stickyActive) {
           this.stickyGraceFrames = STICKY_GRACE_FRAMES;
         }

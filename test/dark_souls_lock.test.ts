@@ -31,6 +31,7 @@ function fakeActor(key: string, x: number, z: number, life = 4): ActorInfo {
 
 const DS_SETTINGS: DarkSoulsSettings = {
   darkSoulsEnabled: true,
+  switchOffscreenTargets: false,
   lockCameraDuringLockOn: true,
   stickyToggleEnabled: true,
   switchMode: "elden_ring",
@@ -70,9 +71,9 @@ export default {
         "left",
       );
 
-      // Verify controller mouse flick enters prefer-first (3f) -> single release (2f) -> acquire cleanly
+      // Verify controller mouse flick enters prefer-first (2f when out of extraTargetKeys) -> release waiting for null -> acquire cleanly
       const ctrl = new DarkSoulsLockController();
-      // Frame 0 (prefer 1/3): prefers rightActor with ZERO ZL release
+      // Frame 0 (prefer 1/2): prefers rightActor with ZERO ZL release
       let resMouse = ctrl.tick({
         nowMs: 1000,
         linkPos,
@@ -95,7 +96,7 @@ export default {
       assert.equal(resMouse.forceReleaseZl, false);
       assert.ok(resMouse.overrideAttentionYaw !== null);
 
-      // Frame 1..2 (prefer 2/3, 3/3): tries preferTarget first before pulsing ZL
+      // Frame 1 (prefer 2/2): tries preferTarget first before pulsing ZL
       resMouse = ctrl.tick({
         nowMs: 1016,
         linkPos,
@@ -116,29 +117,9 @@ export default {
       });
       assert.equal(resMouse.forceReleaseZl, false);
 
+      // Frame 2 (release): falls back to clean ZL release pulse waiting for target === null
       resMouse = ctrl.tick({
         nowMs: 1032,
-        linkPos,
-        camPos,
-        camTarget,
-        camFovDeg: 70,
-        camYawDeg: 0,
-        currentTarget: mid,
-        nativeZlHeld: true,
-        stickyKeyJustPressed: false,
-        dpadLeftEdge: false,
-        dpadRightEdge: false,
-        rightStickX: 0,
-        mouseDx: 0,
-        candidates,
-        scoring: DEFAULT_SCORING,
-        settings: DS_SETTINGS,
-      });
-      assert.equal(resMouse.forceReleaseZl, false);
-
-      // Frame 3 (release): falls back to ONE clean 2-frame ZL release pulse when engine held previous target
-      resMouse = ctrl.tick({
-        nowMs: 1048,
         linkPos,
         camPos,
         camTarget,
@@ -159,7 +140,28 @@ export default {
       assert.equal(resMouse.forceHoldZl, false);
       assert.equal(resMouse.isLockedOnContext, true);
 
-      // Frame 4 (acquire): ZL re-engaged while preferring rightActor -> game lands on rightActor
+      // Frame 3 (release sees null 1/2): stays released 1 more frame so OoT3D catches rising edge
+      resMouse = ctrl.tick({
+        nowMs: 1048,
+        linkPos,
+        camPos,
+        camTarget,
+        camFovDeg: 70,
+        camYawDeg: 0,
+        currentTarget: null,
+        nativeZlHeld: true,
+        stickyKeyJustPressed: false,
+        dpadLeftEdge: false,
+        dpadRightEdge: false,
+        rightStickX: 0,
+        mouseDx: 0,
+        candidates,
+        scoring: DEFAULT_SCORING,
+        settings: DS_SETTINGS,
+      });
+      assert.equal(resMouse.forceReleaseZl, true);
+
+      // Frame 4 (release sees null 2/2 -> acquire): ZL re-engaged while preferring rightActor -> lands cleanly!
       resMouse = ctrl.tick({
         nowMs: 1064,
         linkPos,
@@ -387,7 +389,8 @@ export default {
       const candidates = [mid, rightActor, farRightActor];
       const ctrl = new DarkSoulsLockController();
 
-      // Switch right via Elden Ring flick -> 3 prefer frames (false), then 2-frame release pulse (true, true)
+      // Switch right via Elden Ring flick (in extraTargetKeys -> 6 prefer frames, else 2 prefer frames)
+      // Here extraTargetKeys is omitted so preferBudget = 2 -> frame 2 starts clean release waiting for null!
       let out = ctrl.tick({
         nowMs: 1000,
         linkPos,
@@ -408,30 +411,28 @@ export default {
       assert.equal(out.preferredActor?.key, "right");
       assert.equal(out.forceReleaseZl, false);
 
-      for (let f = 1; f <= 2; f++) {
-        out = ctrl.tick({
-          nowMs: 1000 + f * 16,
-          linkPos,
-          camPos,
-          camTarget,
-          camYawDeg: 0,
-          currentTarget: mid,
-          nativeZlHeld: true,
-          stickyKeyJustPressed: false,
-          dpadLeftEdge: false,
-          dpadRightEdge: false,
-          rightStickX: 0.0,
-          mouseDx: 0,
-          candidates,
-          scoring: DEFAULT_SCORING,
-          settings: DS_SETTINGS,
-        });
-        assert.equal(out.forceReleaseZl, false);
-      }
-
-      // Frame 3 & 4: single 2-frame release pulse
       out = ctrl.tick({
-        nowMs: 1048,
+        nowMs: 1016,
+        linkPos,
+        camPos,
+        camTarget,
+        camYawDeg: 0,
+        currentTarget: mid,
+        nativeZlHeld: true,
+        stickyKeyJustPressed: false,
+        dpadLeftEdge: false,
+        dpadRightEdge: false,
+        rightStickX: 0.0,
+        mouseDx: 0,
+        candidates,
+        scoring: DEFAULT_SCORING,
+        settings: DS_SETTINGS,
+      });
+      assert.equal(out.forceReleaseZl, false);
+
+      // Frame 2 & 3: clean release pulse waiting for target === null
+      out = ctrl.tick({
+        nowMs: 1032,
         linkPos,
         camPos,
         camTarget,
@@ -450,12 +451,12 @@ export default {
       assert.equal(out.forceReleaseZl, true);
 
       out = ctrl.tick({
-        nowMs: 1064,
+        nowMs: 1048,
         linkPos,
         camPos,
         camTarget,
         camYawDeg: 0,
-        currentTarget: mid,
+        currentTarget: null,
         nativeZlHeld: true,
         stickyKeyJustPressed: false,
         dpadLeftEdge: false,
@@ -470,7 +471,7 @@ export default {
 
       // Re-acquire lands on rightActor -> completes swap cleanly (no second retry pulse!)
       out = ctrl.tick({
-        nowMs: 1080,
+        nowMs: 1064,
         linkPos,
         camPos,
         camTarget,
@@ -648,6 +649,126 @@ export default {
           engineLive,
         )?.key,
         "bongoHand",
+      );
+    },
+  },
+
+  "prefers front-left scarecrow under narrow FOV over Kokiri boy standing behind Link's back": {
+    fake: true,
+    run: async (_game, assert) => {
+      const linkPos = { x: 0, y: 0, z: 0 };
+      const camPos = { x: 0, y: 1.9, z: -4.2 };
+      const camTarget = { x: -1.1, y: 1.3, z: 2.3 };
+      const rightScarecrow: ActorInfo = { ...fakeActor("rightRock", -1.1, 2.3, 0), type: "Obj_AttentionRock_A_02", file: "Obj_AttentionRock_A_02", life: null };
+      const leftScarecrow: ActorInfo = { ...fakeActor("leftRock", 2.9, 1.4, 0), type: "Obj_AttentionRock_A_02", file: "Obj_AttentionRock_A_02", life: null };
+      const boyBehind: ActorInfo = { ...fakeActor("boyBehind", 0.5, -0.9, 0), type: "NpcCommon", file: "Npc_Kokiri_006_Child", life: null };
+      const confirmedFiles = new Set<string>(["Obj_AttentionRock_A_02", "Npc_Kokiri_006_Child"]);
+      const camYaw = Math.atan2(camTarget.x - camPos.x, camTarget.z - camPos.z) * (180 / Math.PI);
+
+      // Even under narrow 38° Z-target vertical FOV, pressing Left MUST pick leftScarecrow in front, NOT boyBehind!
+      const picked = pickDirectionalSwitchTarget(
+        linkPos,
+        camYaw,
+        rightScarecrow,
+        [rightScarecrow, leftScarecrow, boyBehind],
+        -1,
+        22,
+        DEFAULT_SCORING,
+        camPos,
+        camTarget,
+        38,
+        undefined,
+        undefined,
+        undefined,
+        confirmedFiles,
+        true,
+      );
+      assert.equal(picked?.key, "leftRock", "must prefer front-left scarecrow over NPC behind Link's back");
+    },
+  },
+
+  "allowOffscreen switches to 95-deg flank within maxDistance and keeps on-screen front target as Tier 0": {
+    fake: true,
+    run: async (_game, assert) => {
+      const linkPos = { x: 0, y: 0, z: 0 };
+      const camPos = { x: 0, y: 2, z: -5 };
+      const camTarget = { x: 0, y: 1.5, z: 5 };
+      const front = fakeActor("front", 0, 8);
+      // ~95 deg right flank (-x is right on screen, slightly past perpendicular)
+      const flankRight = fakeActor("flankRight", -10, -0.87);
+      // On-screen front-right enemy (Tier 0)
+      const onScreenRight = fakeActor("onScreenRight", -3.5, 7);
+
+      // (a) With allowOffscreen = false, flankRight is rejected
+      assert.equal(
+        pickDirectionalSwitchTarget(
+          linkPos,
+          0,
+          front,
+          [front, flankRight],
+          1,
+          20,
+          DEFAULT_SCORING,
+          camPos,
+          camTarget,
+          65,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          false,
+        ),
+        null,
+        "off-screen flank must be rejected when allowOffscreen=false",
+      );
+
+      // (b) With allowOffscreen = true, flicking right switches to the 95-deg off-screen flank
+      assert.equal(
+        pickDirectionalSwitchTarget(
+          linkPos,
+          0,
+          front,
+          [front, flankRight],
+          1,
+          20,
+          DEFAULT_SCORING,
+          camPos,
+          camTarget,
+          65,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          true,
+        )?.key,
+        "flankRight",
+        "must switch to 95-deg off-screen flank enemy when allowOffscreen=true",
+      );
+
+      // (c) When both an on-screen front enemy (Tier 0) and an off-screen flank (Tier 1) are on the right, Tier 0 wins first
+      assert.equal(
+        pickDirectionalSwitchTarget(
+          linkPos,
+          0,
+          front,
+          [front, flankRight, onScreenRight],
+          1,
+          20,
+          DEFAULT_SCORING,
+          camPos,
+          camTarget,
+          65,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          true,
+        )?.key,
+        "onScreenRight",
+        "on-screen front enemy (Tier 0) must beat off-screen flank (Tier 1)",
       );
     },
   },

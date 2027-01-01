@@ -54,27 +54,48 @@ export default {
       assert.ok(Math.abs((game.attentionScoring as { hysteresisScale: number }).hysteresisScale - 0.0) < 1e-3);
       assert.equal((game.attentionScoring as { receiverOwnedMode: string }).receiverOwnedMode, "full");
 
-      // Native auto-centering suppressed while BotW follow camera is active
-      assert.equal(game.camera.autoCenterSuppressed, true);
+      // Native auto-centering suppressed while BotW follow camera is active (#4786 autoTurn or legacy suppressAutoCenter)
+      const camAny = game.camera as Record<string, unknown>;
+      if ("autoTurn" in camAny) {
+        assert.equal(camAny.autoTurn, false);
+      } else {
+        assert.equal(camAny.autoCenterSuppressed, true);
+      }
       assert.ok(game.camera.nudges.length > 0, "follow camera nudged laterally moving Link");
 
-      // Turning off follow camera releases suppressAutoCenter cleanly
+      // Turning off follow camera releases auto-turn suppression cleanly
       game.setSetting("followCameraEnabled", false);
       await game.frames(2);
-      assert.equal(game.camera.autoCenterSuppressed, false);
+      if ("autoTurn" in camAny) {
+        assert.equal(camAny.autoTurn, true);
+      } else {
+        assert.equal(camAny.autoCenterSuppressed, false);
+      }
 
-      // Locking onto a target widens native maxAngle to 180 for on-screen switching and suppresses lock-on camera mouse look,
-      // then restores user maxAngle (45) and releases camera lock cleanly!
+      // Locking onto a target widens native maxAngle to 180 for on-screen switching and suppresses lock-on camera look
+      // (#4388 input.pad.transform or legacy suppressLockOnLook), then restores user maxAngle (45) and releases cleanly!
       game.setActor("baba", { type: "Enemy_DekuBaba", file: "En_Bb", position: { x: 0, y: 0, z: 6 }, life: 4 });
       await game.frames(1);
       game.setTarget("baba");
       await game.frames(2);
-      assert.equal(game.camera.lockOnLookSuppressed, true);
+      const readsLocked = game.input.gameReads as Record<string, unknown>;
+      if ("transform" in readsLocked) {
+        const tf = readsLocked.transform as { mouse: { x: number; y: number } } | null;
+        assert.notEqual(tf, null, "pad.transform active during lock-on");
+        assert.deepEqual(tf!.mouse, { x: 0, y: 0 });
+      } else {
+        assert.equal(camAny.lockOnLookSuppressed, true);
+      }
       assert.ok(Math.abs(game.attentionScoring!.maxAngle - 180) < 1e-3, "widened native cone to 180 while locked on");
 
       game.setSetting("lockCameraDuringLockOn", false);
       await game.frames(2);
-      assert.equal(game.camera.lockOnLookSuppressed, false);
+      const readsUnlocked = game.input.gameReads as Record<string, unknown>;
+      if ("transform" in readsUnlocked) {
+        assert.equal(readsUnlocked.transform, null, "pad.transform released when lockCameraDuringLockOn is off");
+      } else {
+        assert.equal(camAny.lockOnLookSuppressed, false);
+      }
 
       game.setTarget(null);
       await game.frames(2);

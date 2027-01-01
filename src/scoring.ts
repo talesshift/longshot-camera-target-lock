@@ -306,7 +306,7 @@ export function projectToScreen(
   const screenAngleDeg = Math.atan2(projRight, depth) * RAD_TO_DEG;
   const ndcX = projRight / (d * tanHalf * aspect);
   const ndcY = (px * ux + py * uy + pz * uz) / (d * tanHalf);
-  const onScreen = inFront && Math.abs(ndcX) <= 1.02 && Math.abs(ndcY) <= 1.15;
+  const onScreen = inFront && Math.abs(ndcX) <= 1.25 && Math.abs(ndcY) <= 1.35;
   return { inFront, onScreen, ndcX, ndcY, depth, screenAngleDeg };
 }
 

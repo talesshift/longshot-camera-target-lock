@@ -268,6 +268,7 @@ function ToggleSetting({
     | "enabled"
     | "keepDuringLockOn"
     | "darkSoulsEnabled"
+    | "switchOffscreenTargets"
     | "lockCameraDuringLockOn"
     | "stickyToggleEnabled"
     | "autoSwitchOnDeath"
@@ -681,6 +682,12 @@ function ModSettingsContent({ hosted }: { hosted: boolean }) {
           id="darkSoulsEnabled"
           label="Modo Dark Souls (troca de alvo na tela)"
           help="Habilita a troca dinamica entre alvos visiveis sem soltar o Z-Target."
+        />
+        <ToggleSetting
+          id="switchOffscreenTargets"
+          label="Trocar para alvos fora da tela (laterais)"
+          help="Permite trocar para inimigos/alvos ao seu lado dentro do alcance mesmo fora do campo de visao da camera (priorizando quem esta na tela e a frente)."
+          disabled={!dsOn}
         />
         <ChoiceSetting
           id="switchMode"

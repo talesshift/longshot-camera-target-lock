@@ -5,9 +5,11 @@ Modern camera-directed **Z-Targeting / Lock-On**, **Dark Souls / Elden Ring targ
 > [!IMPORTANT]
 > **Compatibility Requirement (Fork / Pending Upstream PR)**
 >
-> This mod uses new Attention & Camera Mod API hooks (`player.setAttentionDirection`, `player.setAttentionScoring`, `player.attentionCandidates`, `camera.nudge`, `camera.lookDelta`, `camera.suppressAutoCenter`, `camera.suppressLockOnLook`).
+> This mod uses new Attention & Camera Mod API hooks (`player.setAttentionDirection`, `player.setAttentionScoring`, `player.attentionCandidates`, `camera.nudge`, `camera.lookDelta`). On Longshot builds containing upstream **`#4786`** (`camera.setAutoTurn`) and **`#4388`** (`input.pad.transform`), it uses those official APIs directly (falling back cleanly to legacy `suppressAutoCenter` / `suppressLockOnLook` on older fork builds).
 >
-> Until the upstream Pull Request to `MagicBeanDev/Longshot` is merged into an official Longshot release, you must run it on a build of **[talesshift/Longshot](https://github.com/talesshift/Longshot)** (`feat/attention-camera-direction` branch).
+> Until the upstream Pull Requests to `MagicBeanDev/Longshot` are merged into an official Longshot release, run it on a build from **[talesshift/Longshot](https://github.com/talesshift/Longshot)**:
+> - **Modular PR branches** (based on `77c322ac`): `pr/player-attention-direction`, `pr/player-attention-candidates`, `pr/player-attention-scoring`, `pr/camera-nudge-and-look-delta`
+> - **Legacy combined fork branch** (based on `73d9745b`): `feat/attention-camera-direction`
 
 ---
 
@@ -22,14 +24,18 @@ Modern camera-directed **Z-Targeting / Lock-On**, **Dark Souls / Elden Ring targ
   - **Non-combat preservation:** Leaves `(A)` prompts (Talk / Check / Open / Grab) and Ocarina proximity triggers untouched.
 
 ### 2. Dark Souls / Elden Ring Target Switching & Sticky Lock-On
-- **Full-Screen Target Switching:** While locked on, switch cleanly to any visible candidate on screen (`player.attentionCandidates`) even outside the initial lock-on cone:
+- **3-Tier Full-Screen & Flank Target Switching:** While locked on, switch cleanly to any valid target (`player.attentionCandidates`) even outside the initial lock-on cone:
+  - **Tier 0:** On-screen targets in front of Link (always prioritized first)
+  - **Tier 1:** Off-screen flank targets up to ~95° (controlled by **`Trocar para alvos fora da tela (laterais)`**, default ON)
+  - **Tier 2:** Side/rear targets up to 130° behind Link
+- **4 Switch Modes:**
   - **Elden Ring (Right Stick + Mouse flick)** *(default)*
   - **Right Stick flick (Dark Souls)**
   - **Free Camera Position**
   - **D-Pad Left / Right**
 - **Sticky Lock-On (`R3` / `Q`) + Classic `ZL`:** One-click toggle lock-on coexists seamlessly with holding `ZL`.
 - **Auto-Switch on Target Death:** Automatically jumps to the next visible target when your locked target dies during sticky lock-on.
-- **Clean No-Target Guard:** Pressing left/right when no valid neighbor exists in that direction never re-triggers the initial lock-on animation.
+- **Clean No-Target Guard & Adaptive Handshake:** Pressing left/right when no valid neighbor exists never re-triggers the initial lock-on animation, and prefers zero-pulse switches before falling back to a single clean `ZL` release handshake.
 
 ### 3. Adaptive Follow Camera (BotW / Action RPG Style)
 - Gently aligns the camera behind Link's movement direction while exploring (`camera.nudge` + `camera.suppressAutoCenter`).
@@ -50,9 +56,9 @@ Modern camera-directed **Z-Targeting / Lock-On**, **Dark Souls / Elden Ring targ
 1. Download the latest `.lsmod` file from the **[GitHub Releases](https://github.com/talesshift/longshot-camera-target-lock/releases)** page.
 2. Open the **Longshot Launcher** → **Mods** → install the `.lsmod` file, or run from CLI:
    ```powershell
-   Longshot.exe mod add talesshift.camera_target_lock_0.4.0.lsmod
+   Longshot.exe mod add talesshift.camera_target_lock_0.5.0.lsmod
    ```
-3. Enable **Camera Target Lock** in your mod list and launch the game (built from `talesshift/Longshot` `feat/attention-camera-direction`).
+3. Enable **Camera Target Lock** in your mod list and launch the game (built from `talesshift/Longshot` with the modular PR branches or `feat/attention-camera-direction`).
 
 ### Option B — Add Git Repository as a Longshot Source
 ```powershell
@@ -79,10 +85,10 @@ Validate manifest, TypeScript, and headless engine tests using `longshot-builder
 # Manifest, permissions, lint, and bundle check
 longshot-builder mod check .
 
-# Headless tests on Longshot's fake-game harness
+# Headless tests on Longshot's fake-game harness (17 passed, 0 failed)
 longshot-builder mod test .
 
-# Offline mathematical simulations (11 priority scenarios + 13 target-switching scenarios)
+# Offline mathematical simulations (11 priority scenarios + 15 target-switching scenarios)
 node sim/priority_sim.ts
 node sim/switch_sim.ts
 ```

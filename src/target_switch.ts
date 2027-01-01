@@ -1,5 +1,5 @@
 import type { ActorInfo, Vec3 } from "longshot";
-import { isTargetableCandidate, projectToScreen } from "./scoring.ts";
+import { isTargetableCandidate, projectToScreen, wrap180 } from "./scoring.ts";
 
 const RAD_TO_DEG = 180 / Math.PI;
 const DEFAULT_HALF_FOV_AZIM_DEG = 45;
@@ -36,6 +36,8 @@ export interface SwitchCandidateEvaluation {
   readonly dist3d: number;
   readonly ndcX: number;
   readonly ndcY: number;
+  readonly behindPlayer: boolean;
+  readonly onScreen: boolean;
 }
 
 export interface SwitchQuery {
@@ -48,6 +50,7 @@ export interface SwitchQuery {
   readonly candidates: readonly ActorInfo[];
   readonly dirSign: -1 | 1;
   readonly maxDistance: number;
+  readonly allowOffscreen?: boolean;
   readonly extraTargetKeys?: ReadonlySet<string>;
   readonly knownLockableTypes?: ReadonlySet<string>;
   readonly confirmedFiles?: ReadonlySet<string>;
@@ -57,7 +60,11 @@ export interface SwitchQuery {
 }
 
 function liftTorso(pos: Vec3): Vec3 {
-  return { x: pos.x, y: pos.y + 0.7, z: pos.z };
+  return { x: pos.x, y: pos.y + 0.75, z: pos.z };
+}
+
+function liftHead(pos: Vec3): Vec3 {
+  return { x: pos.x, y: pos.y + 1.40, z: pos.z };
 }
 
 function screenRightAzimuthDeg(origin: Vec3, point: Vec3, camYawDeg: number): { inFront: boolean; azimDeg: number } {
@@ -98,6 +105,7 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
     candidates,
     dirSign,
     maxDistance,
+    allowOffscreen = false,
     extraTargetKeys,
     knownLockableTypes,
     confirmedFiles,
@@ -113,9 +121,14 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
       ? projectToScreen(camPos, camTarget, camFovDeg, liftTorso(currentTarget.position), aspect)
       : null;
 
-  const curFallbackAzim = currentTarget.position
-    ? screenRightAzimuthDeg(linkPos, currentTarget.position, camYawDeg).azimDeg
-    : 0;
+  const curAzFromLink = currentTarget.position
+    ? screenRightAzimuthDeg(linkPos, currentTarget.position, camYawDeg)
+    : { inFront: true, azimDeg: 0 };
+  const curFallbackAzim = curAzFromLink.azimDeg;
+
+  const camFwdRad = (camYawDeg * Math.PI) / 180;
+  const camFx = Math.sin(camFwdRad);
+  const camFz = Math.cos(camFwdRad);
 
   const out: SwitchCandidateEvaluation[] = [];
 
@@ -130,6 +143,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d: 0,
         ndcX: curProj?.ndcX ?? 0,
         ndcY: curProj?.ndcY ?? 0,
+        behindPlayer: false,
+        onScreen: true,
       });
       continue;
     }
@@ -144,6 +159,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d: 0,
         ndcX: 0,
         ndcY: 0,
+        behindPlayer: false,
+        onScreen: false,
       });
       continue;
     }
@@ -167,6 +184,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d: Number.POSITIVE_INFINITY,
         ndcX: 0,
         ndcY: 0,
+        behindPlayer: false,
+        onScreen: false,
       });
       continue;
     }
@@ -175,6 +194,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
     const dy = cand.position.y - linkPos.y;
     const dz = cand.position.z - linkPos.z;
     const dist3d = Math.hypot(dx, dy, dz);
+    const fwdFromLink = dx * camFx + dz * camFz;
+    let behindPlayer = fwdFromLink < -0.15;
     const isLiveEngineCandidate = Boolean(extraTargetKeys && extraTargetKeys.has(cand.key));
 
     // Allow confirmed live engine candidates (e.g. Bongo Bongo 40m / Twinrova 36m arenas) beyond maxDistance,
@@ -190,6 +211,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d,
         ndcX: 0,
         ndcY: 0,
+        behindPlayer,
+        onScreen: false,
       });
       continue;
     }
@@ -207,6 +230,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d,
         ndcX: 0,
         ndcY: 0,
+        behindPlayer: false,
+        onScreen: false,
       });
       continue;
     }
@@ -226,54 +251,77 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d,
         ndcX: 0,
         ndcY: 0,
+        behindPlayer,
+        onScreen: false,
       });
       continue;
     }
 
+    const azFromLink = screenRightAzimuthDeg(linkPos, cand.position, camYawDeg);
     let screenAngleDeg = 0;
     let deltaAngleDeg = 0;
     let ndcX = 0;
     let ndcY = 0;
+    let onScreenVisible = false;
 
     if (curProj && camPos && camTarget) {
       const candProjRoot = projectToScreen(camPos, camTarget, camFovDeg, cand.position, aspect);
       const candProjTorso = projectToScreen(camPos, camTarget, camFovDeg, liftTorso(cand.position), aspect);
-      const visible = candProjRoot.onScreen || candProjTorso.onScreen;
-      const chosenProj = candProjTorso.inFront ? candProjTorso : candProjRoot;
+      const candProjHead = projectToScreen(camPos, camTarget, camFovDeg, liftHead(cand.position), aspect);
+      const chosenProj = candProjTorso.inFront ? candProjTorso : candProjHead.inFront ? candProjHead : candProjRoot;
+      const closeFrontVisible = !behindPlayer && dist3d <= 6.5 && Math.abs(chosenProj.screenAngleDeg) <= 78;
+      onScreenVisible = candProjRoot.onScreen || candProjTorso.onScreen || candProjHead.onScreen || closeFrontVisible;
       screenAngleDeg = chosenProj.screenAngleDeg;
       ndcX = chosenProj.ndcX;
       ndcY = chosenProj.ndcY;
-      if (!visible) {
-        out.push({
-          actor: cand,
-          eligible: false,
-          rejectReason: "out_of_fov",
-          screenAngleDeg,
-          deltaAngleDeg: 0,
-          dist3d,
-          ndcX,
-          ndcY,
-        });
-        continue;
+      if (!onScreenVisible) {
+        if (allowOffscreen && (!behindPlayer || Math.abs(azFromLink.azimDeg) <= 130)) {
+          behindPlayer = Math.abs(azFromLink.azimDeg) > 95;
+          screenAngleDeg = azFromLink.azimDeg;
+          deltaAngleDeg = wrap180(azFromLink.azimDeg - curAzFromLink.azimDeg) * dirSign;
+        } else {
+          out.push({
+            actor: cand,
+            eligible: false,
+            rejectReason: "out_of_fov",
+            screenAngleDeg,
+            deltaAngleDeg: 0,
+            dist3d,
+            ndcX,
+            ndcY,
+            behindPlayer,
+            onScreen: false,
+          });
+          continue;
+        }
+      } else {
+        deltaAngleDeg = (screenAngleDeg - curProj.screenAngleDeg) * dirSign;
       }
-      deltaAngleDeg = (screenAngleDeg - curProj.screenAngleDeg) * dirSign;
     } else {
-      const az = screenRightAzimuthDeg(linkPos, cand.position, camYawDeg);
-      screenAngleDeg = az.azimDeg;
-      if (!az.inFront || Math.abs(az.azimDeg) > DEFAULT_HALF_FOV_AZIM_DEG) {
-        out.push({
-          actor: cand,
-          eligible: false,
-          rejectReason: "out_of_fov",
-          screenAngleDeg,
-          deltaAngleDeg: 0,
-          dist3d,
-          ndcX: 0,
-          ndcY: 0,
-        });
-        continue;
+      screenAngleDeg = azFromLink.azimDeg;
+      onScreenVisible = azFromLink.inFront && Math.abs(azFromLink.azimDeg) <= DEFAULT_HALF_FOV_AZIM_DEG;
+      if (!onScreenVisible) {
+        if (allowOffscreen && (!behindPlayer || Math.abs(azFromLink.azimDeg) <= 130)) {
+          behindPlayer = Math.abs(azFromLink.azimDeg) > 95;
+          deltaAngleDeg = wrap180(azFromLink.azimDeg - curAzFromLink.azimDeg) * dirSign;
+        } else {
+          out.push({
+            actor: cand,
+            eligible: false,
+            rejectReason: "out_of_fov",
+            screenAngleDeg,
+            deltaAngleDeg: 0,
+            dist3d,
+            ndcX: 0,
+            ndcY: 0,
+            behindPlayer,
+            onScreen: false,
+          });
+          continue;
+        }
+      } else {
+        deltaAngleDeg = wrap180(azFromLink.azimDeg - curFallbackAzim) * dirSign;
       }
-      deltaAngleDeg = (az.azimDeg - curFallbackAzim) * dirSign;
     }
 
     if (deltaAngleDeg < -0.5) {
@@ -286,6 +334,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d,
         ndcX,
         ndcY,
+        behindPlayer,
+        onScreen: onScreenVisible,
       });
       continue;
     }
@@ -300,6 +350,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
         dist3d,
         ndcX,
         ndcY,
+        behindPlayer,
+        onScreen: onScreenVisible,
       });
       continue;
     }
@@ -313,6 +365,8 @@ export function evaluateDirectionalCandidates(query: SwitchQuery): SwitchCandida
       dist3d,
       ndcX,
       ndcY,
+      behindPlayer,
+      onScreen: onScreenVisible,
     });
   }
 
@@ -343,6 +397,15 @@ export function pickAngularSwitchTarget(query: SwitchQuery): ActorInfo | null {
   }
 
   eligible.sort((a, b) => {
+    // 3-tier priority:
+    // Tier 0: on-screen in front of the player
+    // Tier 1: off-screen flank (when allowOffscreen is enabled)
+    // Tier 2: behind the player's back
+    const tier = (e: SwitchCandidateEvaluation) => (e.behindPlayer ? 2 : e.onScreen ? 0 : 1);
+    const tierDiff = tier(a) - tier(b);
+    if (tierDiff !== 0) {
+      return tierDiff;
+    }
     const angDiff = a.deltaAngleDeg - b.deltaAngleDeg;
     if (Math.abs(angDiff) >= 1.5) {
       return angDiff;

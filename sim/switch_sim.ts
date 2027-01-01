@@ -64,6 +64,7 @@ export class SwitchWorldSim {
   scoring: ScoringConfig = { ...DEFAULT_SCORING };
   settings: DarkSoulsSettings = {
     darkSoulsEnabled: true,
+    switchOffscreenTargets: false,
     lockCameraDuringLockOn: true,
     stickyToggleEnabled: true,
     switchMode: "elden_ring",
@@ -232,7 +233,7 @@ export class SwitchWorldSim {
 
   flickStick(dir: -1 | 1): string | null {
     this.step({ rightStickX: dir * 0.85 });
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 18; i++) {
       this.step({ rightStickX: 0 });
     }
     this.runIdleFrames(4);
@@ -241,7 +242,7 @@ export class SwitchWorldSim {
 
   flickMouse(dir: -1 | 1): string | null {
     this.step({ mouseDx: dir * 75 });
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 18; i++) {
       this.step({ mouseDx: 0 });
     }
     this.runIdleFrames(4);
@@ -250,7 +251,7 @@ export class SwitchWorldSim {
 
   tapDpad(dir: -1 | 1): string | null {
     this.step({ dpadLeftEdge: dir < 0, dpadRightEdge: dir > 0 });
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 18; i++) {
       this.step({});
     }
     this.runIdleFrames(4);
@@ -612,6 +613,89 @@ const SCENARIOS: readonly SimScenario[] = [
       });
       assert.equal(toLeft?.key, "boy", "must reach Kokiri boy and never duplicate fairy En_Elf");
       return "Obj_Kakasi mid -> rightKakasi & left -> Kokiri boy cleanly without En_Elf";
+    },
+  },
+  {
+    name: "14. Narrow Z-target FOV edge scarecrow & behind-player NPC (Screenshots 1 & 2)",
+    run: () => {
+      const linkPos = { x: 0, y: 0, z: 0 };
+      const camPos = { x: 0, y: 1.9, z: -4.2 };
+      const camTarget = { x: -1.1, y: 1.3, z: 2.3 };
+      const rightScarecrow = simActor({ key: "rightRock", x: -1.1, z: 2.3, type: "Obj_AttentionRock_A_02", file: "Obj_AttentionRock_A_02", life: null });
+      const leftScarecrow = simActor({ key: "leftRock", x: 2.9, z: 1.4, type: "Obj_AttentionRock_A_02", file: "Obj_AttentionRock_A_02", life: null });
+      const boyBehind = simActor({ key: "boyBehind", x: 0.5, z: -0.9, type: "NpcCommon", file: "Npc_Kokiri_006_Child", life: null });
+      const camYaw = Math.atan2(camTarget.x - camPos.x, camTarget.z - camPos.z) * (180 / Math.PI);
+      const confirmedFiles = new Set<string>(["Obj_AttentionRock_A_02", "Npc_Kokiri_006_Child"]);
+
+      const pickedLeft = pickAngularSwitchTarget({
+        linkPos,
+        camPos,
+        camTarget,
+        camFovDeg: 38,
+        camYawDeg: camYaw,
+        currentTarget: rightScarecrow,
+        candidates: [rightScarecrow, leftScarecrow, boyBehind],
+        dirSign: -1,
+        maxDistance: 22,
+        confirmedFiles,
+        engineAuthoritative: true,
+      });
+      assert.equal(pickedLeft?.key, "leftRock", "must pick front-left scarecrow under narrow FOV, not NPC behind Link");
+      return "front-left scarecrow beat behind-player NPC under 38° FOV";
+    },
+  },
+  {
+    name: "15. Off-screen flank (95°) selectable when allowOffscreen=true, while on-screen front enemy (Tier 0) wins first",
+    run: () => {
+      const linkPos = { x: 0, y: 0, z: 0 };
+      const camPos = { x: 0, y: 2, z: -5 };
+      const camTarget = { x: 0, y: 1.5, z: 5 };
+      const front = simActor({ key: "front", x: 0, z: 8 });
+      const flankRight = simActor({ key: "flankRight", x: -10, z: -0.87 }); // ~95° right flank
+      const onScreenRight = simActor({ key: "onScreenRight", x: -3.5, z: 7 });
+
+      const offBlocked = pickAngularSwitchTarget({
+        linkPos,
+        camPos,
+        camTarget,
+        camFovDeg: 65,
+        camYawDeg: 0,
+        currentTarget: front,
+        candidates: [front, flankRight],
+        dirSign: 1,
+        maxDistance: 20,
+        allowOffscreen: false,
+      });
+      assert.equal(offBlocked, null, "off-screen flank must be rejected when allowOffscreen=false");
+
+      const offAllowed = pickAngularSwitchTarget({
+        linkPos,
+        camPos,
+        camTarget,
+        camFovDeg: 65,
+        camYawDeg: 0,
+        currentTarget: front,
+        candidates: [front, flankRight],
+        dirSign: 1,
+        maxDistance: 20,
+        allowOffscreen: true,
+      });
+      assert.equal(offAllowed?.key, "flankRight", "must switch to 95° off-screen flank when allowOffscreen=true");
+
+      const tier0Wins = pickAngularSwitchTarget({
+        linkPos,
+        camPos,
+        camTarget,
+        camFovDeg: 65,
+        camYawDeg: 0,
+        currentTarget: front,
+        candidates: [front, flankRight, onScreenRight],
+        dirSign: 1,
+        maxDistance: 20,
+        allowOffscreen: true,
+      });
+      assert.equal(tier0Wins?.key, "onScreenRight", "Tier 0 on-screen front enemy must win over Tier 1 off-screen flank");
+      return "95° flank reachable with allowOffscreen=true, Tier 0 on-screen front wins first";
     },
   },
 ];

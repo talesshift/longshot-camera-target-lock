@@ -43,8 +43,26 @@ const knownLockableTypes = new Set<string>();
 
 let activeAttentionDir = false;
 let activeScoringSig = "";
+let activeAutoTurnDisabled = false;
+let activeLockOnTransform: Handle | null = null;
 let activeSuppressAutoCenter: Handle | null = null;
 let activeSuppressLockOnLook: Handle | null = null;
+
+type LegacyCamera = typeof camera & {
+  suppressAutoCenter?: () => Handle;
+  suppressLockOnLook?: () => Handle;
+};
+type UpstreamCamera = typeof camera & {
+  setAutoTurn?: (enabled: boolean) => void;
+};
+type UpstreamPad = typeof pad & {
+  transform?: (options: {
+    left?: { x?: number; y?: number };
+    right?: { x?: number; y?: number };
+    mouse?: { x?: number; y?: number };
+    when?: "always" | "play";
+  }) => Handle;
+};
 let preferredActorActive = false;
 let warnedMissing = false;
 let applyingPreset = false;
@@ -86,6 +104,7 @@ function readScoringConfig(): ScoringConfig {
 function readDarkSoulsSettings(scoring: ScoringConfig): DarkSoulsSettings {
   return {
     darkSoulsEnabled: Boolean(settings.get("darkSoulsEnabled")),
+    switchOffscreenTargets: Boolean(settings.get("switchOffscreenTargets") ?? true),
     lockCameraDuringLockOn: Boolean(settings.get("lockCameraDuringLockOn") ?? true),
     stickyToggleEnabled: Boolean(settings.get("stickyToggleEnabled")),
     switchMode: switchModeFromChoice(Number(settings.get("switchMode") ?? 0)),
@@ -145,10 +164,23 @@ function syncAttentionScoring(widenForLockSwitch = false): void {
 }
 
 function syncAutoCenterSuppression(): void {
-  if (!has("camera.suppressAutoCenter") || !permissions.has("camera.write")) return;
+  if (!permissions.has("camera.write")) return;
   const want = Boolean(settings.get("followCameraEnabled"));
+  const upCam = camera as UpstreamCamera;
+  if (has("camera.setAutoTurn") && typeof upCam.setAutoTurn === "function") {
+    if (want && !activeAutoTurnDisabled) {
+      upCam.setAutoTurn(false);
+      activeAutoTurnDisabled = true;
+    } else if (!want && activeAutoTurnDisabled) {
+      upCam.setAutoTurn(true);
+      activeAutoTurnDisabled = false;
+    }
+    return;
+  }
+  const legacyCam = camera as LegacyCamera;
+  if (!has("camera.suppressAutoCenter") || typeof legacyCam.suppressAutoCenter !== "function") return;
   if (want && !activeSuppressAutoCenter) {
-    activeSuppressAutoCenter = camera.suppressAutoCenter();
+    activeSuppressAutoCenter = legacyCam.suppressAutoCenter();
   } else if (!want && activeSuppressAutoCenter) {
     activeSuppressAutoCenter.release();
     activeSuppressAutoCenter = null;
@@ -156,9 +188,34 @@ function syncAutoCenterSuppression(): void {
 }
 
 function syncLockOnCameraSuppression(want: boolean): void {
-  if (!has("camera.suppressLockOnLook") || !permissions.has("camera.write")) return;
+  const upPad = pad as UpstreamPad;
+  if (
+    has("input.pad.transform") &&
+    permissions.has("input.write") &&
+    typeof upPad.transform === "function"
+  ) {
+    if (want && !activeLockOnTransform) {
+      activeLockOnTransform = upPad.transform({
+        right: { x: 0, y: 0 },
+        mouse: { x: 0, y: 0 },
+        when: "play",
+      });
+    } else if (!want && activeLockOnTransform) {
+      activeLockOnTransform.release();
+      activeLockOnTransform = null;
+    }
+    return;
+  }
+  const legacyCam = camera as LegacyCamera;
+  if (
+    !has("camera.suppressLockOnLook") ||
+    !permissions.has("camera.write") ||
+    typeof legacyCam.suppressLockOnLook !== "function"
+  ) {
+    return;
+  }
   if (want && !activeSuppressLockOnLook) {
-    activeSuppressLockOnLook = camera.suppressLockOnLook();
+    activeSuppressLockOnLook = legacyCam.suppressLockOnLook();
   } else if (!want && activeSuppressLockOnLook) {
     activeSuppressLockOnLook.release();
     activeSuppressLockOnLook = null;
@@ -191,7 +248,7 @@ function syncSettingLocks(): void {
   }
 
   const dsWhy = dsEnabled ? null : "Ative 'Modo Dark Souls (troca de alvo)' para ajustar.";
-  for (const id of ["switchMode", "autoSwitchOnDeath", "switchCooldownMs"] as const) {
+  for (const id of ["switchOffscreenTargets", "switchMode", "autoSwitchOnDeath", "switchCooldownMs"] as const) {
     settings.setLocked(id, dsWhy);
   }
 
@@ -508,7 +565,7 @@ function onFrameUpdate(frame?: { readonly dt?: number }): void {
       .map((a) => a.file || a.type || a.key)
       .join(",");
     log.info(
-      `[DS-SWITCH] ${dsOut.debugEvent} | target(+0xb68)=${tgtName} | navi=${naviName} | engine=[${liveList}] | relZL=${dsOut.forceReleaseZl}`,
+      `[DS-SWITCH] ${dsOut.debugEvent} | target(+0xb68)=${tgtName} | navi=${naviName} | engine=[${liveList}] | relZL=${dsOut.forceReleaseZl} | stickX=${stickX.toFixed(2)} mouseDx=${mouseDx} zl=${zlHeld}`,
     );
   }
 
@@ -651,6 +708,13 @@ stopping.on(() => {
     activeScoringSig = "";
   }
   clearPreferred();
+  if (activeAutoTurnDisabled) {
+    const upCam = camera as UpstreamCamera;
+    upCam.setAutoTurn?.(true);
+    activeAutoTurnDisabled = false;
+  }
+  activeLockOnTransform?.release();
+  activeLockOnTransform = null;
   activeSuppressAutoCenter?.release();
   activeSuppressAutoCenter = null;
   activeSuppressLockOnLook?.release();
